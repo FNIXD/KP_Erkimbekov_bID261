@@ -1,252 +1,287 @@
 /*
- * Курсовой проект. Подзадача 1.
- * Табулирование функций Y(x) и V(x) (вариант 8)
+ * Курсовой проект по дисциплине «Основы программирования и алгоритмизации».
+ * Подзадача 1. Табулирование функций Y(x) и V(x). Вариант 8.
  *
  * Y(x) = e^x + 5 + cos(0.001x)
- *
- * V(x) = 2cos^3(x^2) + sin^2(x^3) - 0.08*phi(x), где
- *          | x^3 + 0.2,  x < 1
- * phi(x) = |
- *          | x + x,      x >= 1
+ * V(x) = 2cos^3(x^2) + sin^2(x^3) - 0.08*phi(x),
+ * phi(x) = x^3 + 0.2 при x < 1, иначе 2x.
  */
 
 #define _CRT_SECURE_NO_WARNINGS
 #include <stdio.h>
 #include <math.h>
 #include <locale.h>
+#include <windows.h>
 
-#define MAX_X_Y      700.0   /* при x > 709 число e^x не помещается в double */
-#define MAX_X_V      1000.0  /* при больших |x| sin и cos от x^2, x^3 теряют точность */
-#define MAX_POINTS   200     /* максимальное число строк таблицы */
-#define GRAPH_WIDTH  60      /* ширина графика в символах */
+#define MAX_X_Y     700.0    /* при x > 709 e^x не помещается в double */
+#define MAX_X_V     1000.0   /* при больших |x| sin и cos теряют точность */
+#define MAX_POINTS  200      /* максимум точек таблицы и графика */
+#define GRAPH_WIDTH 60       /* ширина графика в символах */
+#define EPS         1e-9     /* допуск при сравнении границ */
 
+typedef double (*TFun)(double); /* указатель на функцию double f(double) */
+
+/* прототипы */
+void name(void);
 double phi(double x);
 double func_y(double x);
 double func_v(double x);
-int is_valid(int choice, double x);
-double func_value(int choice, double x);
-void print_table(int choice, double xmin, double dx, int n);
-void print_graph(int choice, double xmin, double dx, int n);
+const char *check_x(TFun f, double x);
+double calc(TFun f, double x, const char **reason);
+int in_interval(double x, double a, double b, int type);
+int form_x(double a, double b, double dx, int type, double *xs);
 
 int main(void)
 {
-    int choice;
-    int action;
-    double xmin, xmax, dx;
-    int n;
+    int choice, type, i, n, found, col, point_col, axis_col;
+    double a, b, dx, x, y, ymin, ymax;
+    double xs[MAX_POINTS];
+    const char *reason, *fname;
+    TFun f;
 
-    setlocale(LC_ALL, ".UTF8");
+    SetConsoleOutputCP(CP_UTF8);
+    setlocale(LC_CTYPE, ".UTF8");
 
+    /* приветствие в рамке */
+    name();
+
+    /* переделал меню: теперь отдельно точка, таблица и график для Y и V */
     do
     {
-        printf("\n=== Табулирование функции ===\n");
-        printf("1 - Y(x) = e^x + 5 + cos(0.001x)\n");
-        printf("2 - V(x) = 2cos^3(x^2) + sin^2(x^3) - 0.08*phi(x)\n");
+        printf("\n=== Курсовой проект. Вариант 8 ===\n");
+        printf("1 - Y(x) в точке      2 - V(x) в точке\n");
+        printf("3 - таблица Y(x)      4 - таблица V(x)\n");
+        printf("5 - график Y(x)       6 - график V(x)\n");
         printf("0 - выход\n");
         printf("Ваш выбор: ");
+
         if (scanf("%d", &choice) != 1)
-        {
-            printf("Ошибка: нужно ввести число\n");
             return 1;
-        }
 
-        if (choice == 1 || choice == 2)
+        switch (choice)
         {
-            printf("Введите начало и конец промежутка (xmin xmax): ");
-            if (scanf("%lf %lf", &xmin, &xmax) != 2)
-            {
-                printf("Ошибка: нужно ввести два числа\n");
+        case 1:
+        case 2:
+            f = (choice == 1) ? func_y : func_v;
+            fname = (choice == 1) ? "Y(x)" : "V(x)";
+            printf("x = ");
+            if (scanf("%lf", &x) != 1)
                 return 1;
-            }
-            printf("Введите шаг табуляции dx: ");
-            if (scanf("%lf", &dx) != 1)
+            y = calc(f, x, &reason);
+            if (isnan(y))
+                printf("%s: нет значения (%s)\n", fname, reason);
+            else
+                printf("%s = %.6g\n", fname, y);
+            break;
+
+        case 3:
+        case 4:
+        case 5:
+        case 6:
+            f = (choice == 3 || choice == 5) ? func_y : func_v;
+            fname = (choice == 3 || choice == 5) ? "Y(x)" : "V(x)";
+
+            /* добавил типы промежутков: отрезок, интервал и оба полуинтервала */
+            printf("Тип промежутка: 1 - [a;b], 2 - (a;b), 3 - (a;b], 4 - [a;b)\n");
+            printf("Ваш выбор: ");
+            if (scanf("%d", &type) != 1 || type < 1 || type > 4)
             {
-                printf("Ошибка: нужно ввести число\n");
-                return 1;
+                printf("Ошибка: тип промежутка от 1 до 4\n");
+                break;
             }
 
-            if (xmin >= xmax)
-                printf("Ошибка: xmin должен быть меньше xmax\n");
-            else if (dx <= 0)
-                printf("Ошибка: шаг должен быть больше нуля\n");
-            else if ((xmax - xmin) / dx >= MAX_POINTS)
-                printf("Слишком много точек (больше %d). Увеличьте шаг\n", MAX_POINTS);
+            printf("a, b, dx: ");
+            if (scanf("%lf %lf %lf", &a, &b, &dx) != 3)
+                return 1;
+
+            if (a > b || dx <= 0 || (b - a) / dx >= MAX_POINTS)
+            {
+                printf("Ошибка: a > b, dx <= 0 или больше %d точек\n", MAX_POINTS);
+                break;
+            }
+
+            n = form_x(a, b, dx, type, xs);
+            if (n == 0)
+            {
+                printf("Промежуток пуст\n");
+                break;
+            }
+
+            /* переделал вывод: таблица и график теперь в main, без print_table и print_graph */
+            if (choice == 3 || choice == 4)
+            {
+                printf("\nТаблица %s\n", fname);
+                printf("%10s %15s\n", "x", fname);
+                for (i = 0; i < n; i++)
+                {
+                    y = calc(f, xs[i], &reason);
+                    if (isnan(y))
+                        printf("%10.4f %15s  %s\n", xs[i], "---", reason);
+                    else
+                        printf("%10.4f %15.6g\n", xs[i], y);
+                }
+            }
             else
             {
-                n = (int)((xmax - xmin) / dx + 1e-9) + 1;
-
-                printf("1 - таблица значений\n");
-                printf("2 - график\n");
-                printf("Ваш выбор: ");
-                if (scanf("%d", &action) != 1)
+                /* для графика сначала ищу границы значений */
+                ymin = 0;
+                ymax = 0;
+                found = 0;
+                for (i = 0; i < n; i++)
                 {
-                    printf("Ошибка: нужно ввести число\n");
-                    return 1;
+                    y = calc(f, xs[i], &reason);
+                    if (isnan(y))
+                        continue;
+                    if (!found || y < ymin) ymin = y;
+                    if (!found || y > ymax) ymax = y;
+                    found = 1;
                 }
 
-                switch (action)
+                if (!found)
                 {
-                case 1:
-                    print_table(choice, xmin, dx, n);
+                    printf("Нет значений на промежутке\n");
                     break;
-                case 2:
-                    print_graph(choice, xmin, dx, n);
-                    break;
-                default:
-                    printf("Нет такого пункта меню\n");
+                }
+                if (ymin > 0) ymin = 0;
+                if (ymax < 0) ymax = 0;
+
+                axis_col = (ymin <= 0 && ymax >= 0 && ymax > ymin)
+                    ? (int)((0 - ymin) / (ymax - ymin) * (GRAPH_WIDTH - 1) + 0.5)
+                    : -1;
+
+                printf("\nГрафик %s: y от %g до %g, '|' - y = 0\n\n", fname, ymin, ymax);
+
+                for (i = 0; i < n; i++)
+                {
+                    y = calc(f, xs[i], &reason);
+
+                    point_col = -1;
+                    if (!isnan(y))
+                    {
+                        if (ymax > ymin)
+                            point_col = (int)((y - ymin) / (ymax - ymin) * (GRAPH_WIDTH - 1) + 0.5);
+                        else
+                            point_col = GRAPH_WIDTH / 2;
+                    }
+
+                    printf("%10.4f :", xs[i]);
+                    for (col = 0; col < GRAPH_WIDTH; col++)
+                    {
+                        if (col == point_col)
+                            putchar('*');
+                        else
+                            putchar(col == axis_col ? '|' : ' ');
+                    }
+                    printf("\n");
                 }
             }
-        }
-        else if (choice != 0)
+            break;
+
+        case 0:
+            break;
+
+        default:
             printf("Нет такого пункта меню\n");
+            break;
+        }
     } while (choice != 0);
 
     printf("Работа программы завершена.\n");
-
     return 0;
 }
 
+/* вывожу приветствие в рамке */
+void name(void)
+{
+    puts("************************************************************");
+    puts("*                                                          *");
+    puts("*                     КУРСОВОЙ ПРОЕКТ                      *");
+    puts("*                       Hello World!                       *");
+    puts("*                                                          *");
+    puts("*   тема: Основы программирования и алгоритмизации         *");
+    puts("*   Y(x) = e^x + 5 + cos(0.001x)                           *");
+    puts("*   V(x) = 2cos^3(x^2) + sin^2(x^3) - 0.08*phi(x)          *");
+    puts("*   phi(x) = x^3 + 0.2 при x < 1, иначе 2x                 *");
+    puts("*                                                          *");
+    puts("*   Вариант 8                                              *");
+    puts("*   Выполнил: Еркимбеков Д.А., группа бИД-261              *");
+    puts("*                                                          *");
+    puts("************************************************************");
+}
+
+/* phi(x): x^3 + 0.2 при x < 1, иначе 2x */
 double phi(double x)
 {
-    double result;
-
     if (x < 1)
-        result = x * x * x + 0.2;
-    else
-        result = x + x;
-
-    return result;
+        return x * x * x + 0.2;
+    return x + x;
 }
 
+/* Y(x) = e^x + 5 + cos(0.001x) */
 double func_y(double x)
 {
-    double result;
-
-    result = exp(x) + 5 + cos(0.001 * x);
-
-    return result;
+    return exp(x) + 5 + cos(0.001 * x);
 }
 
+/* V(x) = 2cos^3(x^2) + sin^2(x^3) - 0.08*phi(x) */
 double func_v(double x)
 {
-    double c, s;
-    double result;
+    double c = cos(x * x);
+    double s = sin(x * x * x);
 
-    c = cos(x * x);
-    s = sin(x * x * x);
-    result = 2 * c * c * c + s * s - 0.08 * phi(x);
-
-    return result;
+    return 2 * c * c * c + s * s - 0.08 * phi(x);
 }
 
-int is_valid(int choice, double x)
+/* проверяю f(x), возвращаю причину отказа или NULL */
+/* переделал: вместо is_valid с флагом теперь строка с причиной */
+const char *check_x(TFun f, double x)
 {
-    int ok;
-
-    if (choice == 1)
-        ok = (x <= MAX_X_Y);
-    else
-        ok = (fabs(x) <= MAX_X_V);
-
-    return ok;
+    if (f == func_y && x > MAX_X_Y)
+        return "x > 700: e^x не помещается в double";
+    if (f == func_v && fabs(x) > MAX_X_V)
+        return "|x| > 1000: sin и cos теряют точность";
+    return NULL;
 }
 
-double func_value(int choice, double x)
+/* считаю f(x) через указатель, при отказе возвращаю NAN */
+/* переделал: раньше был func_value с выбором по номеру функции */
+double calc(TFun f, double x, const char **reason)
 {
-    double result;
+    double y;
 
-    if (choice == 1)
-        result = func_y(x);
-    else
-        result = func_v(x);
+    *reason = check_x(f, x);
+    if (*reason != NULL)
+        return NAN;
 
-    return result;
+    y = f(x);
+    if (!isfinite(y))
+    {
+        *reason = "результат не помещается в double";
+        return NAN;
+    }
+    return y;
 }
 
-void print_table(int choice, double xmin, double dx, int n)
+/* проверяю, входит ли x в промежуток типа type */
+int in_interval(double x, double a, double b, int type)
 {
-    int i;
-    double x, y;
+    double eps = EPS * (fabs(a) + fabs(b) + 1);
+    int left = (type == 1 || type == 4) ? (x >= a - eps) : (x > a + eps);
+    int right = (type == 1 || type == 3) ? (x <= b + eps) : (x < b - eps);
 
-    printf("\nТаблица значений функции %s\n", (choice == 1) ? "Y(x)" : "V(x)");
-    printf("+------------+-----------------+\n");
-    printf("|      x     |      %s       |\n", (choice == 1) ? "Y(x)" : "V(x)");
-    printf("+------------+-----------------+\n");
-    for (i = 0; i < n; i++)
-    {
-        x = xmin + i * dx;
-        if (is_valid(choice, x))
-        {
-            y = func_value(choice, x);
-            printf("| %10.4f | %15.6g |\n", x, y);
-        }
-        else
-            printf("| %10.4f | %15s |\n", x, "---");
-    }
-    printf("+------------+-----------------+\n");
-    printf("--- : x вне области допустимых значений\n");
+    return left && right;
 }
 
-void print_graph(int choice, double xmin, double dx, int n)
+/* заполняю xs точками промежутка, возвращаю количество */
+int form_x(double a, double b, double dx, int type, double *xs)
 {
-    int i, col;
-    int found = 0;
-    int point_col, axis_col;
-    double x, y, ymin, ymax;
+    int i, n = 0, steps = (int)((b - a) / dx + EPS) + 1;
 
-    ymin = 0;
-    ymax = 0;
-    for (i = 0; i < n; i++)
+    for (i = 0; i < steps; i++)
     {
-        x = xmin + i * dx;
-        if (is_valid(choice, x))
-        {
-            y = func_value(choice, x);
-            if (found == 0 || y < ymin)
-                ymin = y;
-            if (found == 0 || y > ymax)
-                ymax = y;
-            found = 1;
-        }
+        double x = a + i * dx;
+        if (in_interval(x, a, b, type))
+            xs[n++] = x;
     }
-
-    if (found == 0)
-    {
-        printf("Функцию нельзя вычислить ни в одной точке промежутка\n");
-        return;
-    }
-
-    axis_col = -1;
-    if (ymin <= 0 && ymax >= 0 && ymax > ymin)
-        axis_col = (int)((0 - ymin) / (ymax - ymin) * (GRAPH_WIDTH - 1) + 0.5);
-
-    printf("\nГрафик функции %s (ось x - вниз, ось y - вправо)\n", (choice == 1) ? "Y(x)" : "V(x)");
-    printf("y от %g до %g, '|' - линия y = 0\n\n", ymin, ymax);
-
-    for (i = 0; i < n; i++)
-    {
-        x = xmin + i * dx;
-
-        point_col = -1;
-        if (is_valid(choice, x))
-        {
-            y = func_value(choice, x);
-            if (ymax > ymin)
-                point_col = (int)((y - ymin) / (ymax - ymin) * (GRAPH_WIDTH - 1) + 0.5);
-            else
-                point_col = GRAPH_WIDTH / 2;
-        }
-
-        printf("%10.4f :", x);
-        for (col = 0; col < GRAPH_WIDTH; col++)
-        {
-            if (col == point_col)
-                putchar('*');
-            else if (col == axis_col)
-                putchar('|');
-            else
-                putchar(' ');
-        }
-        printf("\n");
-    }
+    return n;
 }
