@@ -1,6 +1,6 @@
 /*
  * Курсовой проект по дисциплине «Основы программирования и алгоритмизации».
- * Подзадача 1. Табулирование функций Y(x) и V(x). Вариант 8.
+ * Подзадачи 1-2. Табулирование функций Y(x) и V(x). Вариант 8.
  *
  * Y(x) = e^x + 5 + cos(0.001x)
  * V(x) = 2cos^3(x^2) + sin^2(x^3) - 0.08*phi(x),
@@ -11,6 +11,8 @@
 #include <stdio.h>
 #include <math.h>
 #include <locale.h>
+#include <stdlib.h>
+#include <time.h>
 #include <windows.h>
 
 #define MAX_X_Y     700.0    /* при x > 709 e^x не помещается в double */
@@ -33,7 +35,7 @@ int form_x(double a, double b, double dx, int type, double *xs);
 
 int main(void)
 {
-    int choice, type, i, n, found, col, point_col, axis_col;
+    int choice, type, fn, i, n, found, col, point_col, axis_col;
     double a, b, dx, x, y, ymin, ymax;
     double xs[MAX_POINTS];
     const char *reason, *fname;
@@ -41,6 +43,7 @@ int main(void)
 
     SetConsoleOutputCP(CP_UTF8);
     setlocale(LC_CTYPE, ".UTF8");
+    srand((unsigned)time(NULL));
 
     /* приветствие в рамке */
     name();
@@ -52,6 +55,9 @@ int main(void)
         printf("1 - Y(x) в точке      2 - V(x) в точке\n");
         printf("3 - таблица Y(x)      4 - таблица V(x)\n");
         printf("5 - график Y(x)       6 - график V(x)\n");
+        printf("7 - набор значений x\n");
+        printf("8 - 10 точек от xmin с шагом dx\n");
+        printf("9 - N случайных значений\n");
         printf("0 - выход\n");
         printf("Ваш выбор: ");
 
@@ -94,9 +100,10 @@ int main(void)
             if (scanf("%lf %lf %lf", &a, &b, &dx) != 3)
                 return 1;
 
-            if (a > b || dx <= 0 || (b - a) / dx >= MAX_POINTS)
+            if (!isfinite(a) || !isfinite(b) || !isfinite(dx) ||
+                a > b || dx <= 0 || (b - a) / dx >= MAX_POINTS)
             {
-                printf("Ошибка: a > b, dx <= 0 или больше %d точек\n", MAX_POINTS);
+                printf("Ошибка: a > b, dx <= 0, не число или больше %d точек\n", MAX_POINTS);
                 break;
             }
 
@@ -177,6 +184,72 @@ int main(void)
             }
             break;
 
+        case 7:
+        case 8:
+        case 9:
+            /* добавил ПЗ2: набор x, 10 точек и случайные значения */
+            printf("Функция: 1 - Y(x), 2 - V(x): ");
+            if (scanf("%d", &fn) != 1 || fn < 1 || fn > 2)
+            {
+                printf("Ошибка: функция 1 или 2\n");
+                break;
+            }
+            f = (fn == 1) ? func_y : func_v;
+            fname = (fn == 1) ? "Y(x)" : "V(x)";
+
+            if (choice == 7)
+            {
+                printf("Сколько значений x? ");
+                if (scanf("%d", &n) != 1 || n < 1 || n > MAX_POINTS)
+                {
+                    printf("Ошибка: от 1 до %d значений\n", MAX_POINTS);
+                    break;
+                }
+                printf("Введите значения x: ");
+                for (i = 0; i < n; i++)
+                    if (scanf("%lf", &xs[i]) != 1)
+                        return 1;
+            }
+            else if (choice == 8)
+            {
+                printf("xmin, dx: ");
+                if (scanf("%lf %lf", &a, &dx) != 2)
+                    return 1;
+                if (dx <= 0)
+                {
+                    printf("Ошибка: dx должен быть больше нуля\n");
+                    break;
+                }
+                n = 10;
+                for (i = 0; i < n; i++)
+                    xs[i] = a + i * dx;
+            }
+            else
+            {
+                printf("N, xmin, xmax: ");
+                if (scanf("%d %lf %lf", &n, &a, &b) != 3)
+                    return 1;
+                if (n < 1 || n > MAX_POINTS || a > b)
+                {
+                    printf("Ошибка: N от 1 до %d, xmin <= xmax\n", MAX_POINTS);
+                    break;
+                }
+                for (i = 0; i < n; i++)
+                    xs[i] = a + (b - a) * rand() / (RAND_MAX + 1.0);
+            }
+
+            printf("\n%s\n", fname);
+            printf("%10s %15s\n", "x", fname);
+            for (i = 0; i < n; i++)
+            {
+                y = calc(f, xs[i], &reason);
+                if (isnan(y))
+                    printf("%10.4f %15s  %s\n", xs[i], "---", reason);
+                else
+                    printf("%10.4f %15.6g\n", xs[i], y);
+            }
+            break;
+
         case 0:
             break;
 
@@ -196,7 +269,6 @@ void name(void)
     puts("************************************************************");
     puts("*                                                          *");
     puts("*                     КУРСОВОЙ ПРОЕКТ                      *");
-    puts("*                       Hello World!                       *");
     puts("*                                                          *");
     puts("*   тема: Основы программирования и алгоритмизации         *");
     puts("*   Y(x) = e^x + 5 + cos(0.001x)                           *");
@@ -236,6 +308,8 @@ double func_v(double x)
 /* переделал: вместо is_valid с флагом теперь строка с причиной */
 const char *check_x(TFun f, double x)
 {
+    if (!isfinite(x))
+        return "x не является числом";
     if (f == func_y && x > MAX_X_Y)
         return "x > 700: e^x не помещается в double";
     if (f == func_v && fabs(x) > MAX_X_V)
