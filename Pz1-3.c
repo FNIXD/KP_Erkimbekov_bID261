@@ -40,7 +40,7 @@ int main(void)
 {
     int choice, type, fn, i, n, found, col, point_col, axis_col;
     double a, b, dx, x, y, ymin, ymax;
-    double xs[MAX_POINTS];
+    double xs[MAX_POINTS], ys[MAX_POINTS];
     const char *reason, *fname;
     TFun f;
 
@@ -140,11 +140,11 @@ int main(void)
                 found = 0;
                 for (i = 0; i < n; i++)
                 {
-                    y = calc(f, xs[i], &reason);
-                    if (isnan(y))
+                    ys[i] = calc(f, xs[i], &reason);
+                    if (isnan(ys[i]))
                         continue;
-                    if (!found || y < ymin) ymin = y;
-                    if (!found || y > ymax) ymax = y;
+                    if (!found || ys[i] < ymin) ymin = ys[i];
+                    if (!found || ys[i] > ymax) ymax = ys[i];
                     found = 1;
                 }
 
@@ -164,7 +164,7 @@ int main(void)
 
                 for (i = 0; i < n; i++)
                 {
-                    y = calc(f, xs[i], &reason);
+                    y = ys[i];
 
                     point_col = -1;
                     if (!isnan(y))
