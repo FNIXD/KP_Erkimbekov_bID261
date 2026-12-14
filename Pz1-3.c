@@ -15,46 +15,61 @@
 #include <locale.h>
 #include <stdlib.h>
 #include <time.h>
+#include <limits.h>
+#include <float.h>
 #include <windows.h>
 
 #define MAX_X_Y     700.0    /* при x > 709 e^x не помещается в double */
-#define MAX_X_V     1000.0   /* при больших |x| sin и cos теряют точность */
-#define MAX_POINTS  200      /* максимум точек таблицы и графика */
 #define GRAPH_WIDTH 60       /* ширина графика в символах */
-#define EPS         1e-9     /* допуск при сравнении границ */
+#define STEP_EPS    1e-9     /* поправка при подсчёте числа шагов */
 
 typedef double (*TFun)(double); /* указатель на функцию double f(double) */
+typedef struct { double value; int ok; const char *reason; } TResult;
 
 /* прототипы */
-void name(void);
 double phi(double x);
 double func_y(double x);
 double func_v(double x);
 const char *check_x(TFun f, double x);
-double calc(TFun f, double x, const char **reason);
+TResult calc(TFun f, double x);
 int in_interval(double x, double a, double b, int type);
-int form_x(double a, double b, double dx, int type, double *xs);
+double *form_x(double a, double b, double dx, int type, int *n);
 void sort_by_int(double *a, int n);
 
 int main(void)
 {
-    int choice, type, fn, i, n, found, col, point_col, axis_col;
-    double a, b, dx, x, y, ymin, ymax;
-    double xs[MAX_POINTS], ys[MAX_POINTS];
-    const char *reason, *fname;
+    int choice, type, fn, i, n, rc, found, col, point_col, axis_col;
+    double a = 0, b = 0, dx = 0, x, y, ymin, ymax;
+    double *xs = NULL, *ys;
+    int *good;
+    const char *fname;
     TFun f;
+    TResult res;
 
     SetConsoleOutputCP(CP_UTF8);
     setlocale(LC_CTYPE, ".UTF8");
     srand((unsigned)time(NULL));
 
-    /* приветствие в рамке */
-    name();
+    printf("************************************************************\n");
+    printf("*                                                          *\n");
+    printf("*                     КУРСОВОЙ ПРОЕКТ                      *\n");
+    printf("*                                                          *\n");
+    printf("*   тема: Основы программирования и алгоритмизации         *\n");
+    printf("*   Y(x) = e^x + 5 + cos(0.001x)                           *\n");
+    printf("*   V(x) = 2cos^3(x^2) + sin^2(x^3) - 0.08*phi(x)          *\n");
+    printf("*   phi(x) = x^3 + 0.2 при x < 1, иначе 2x                 *\n");
+    printf("*                                                          *\n");
+    printf("*   Вариант 8                                              *\n");
+    printf("*   Выполнил: Еркимбеков Д.А., группа бИД-261              *\n");
+    printf("*                                                          *\n");
+    printf("************************************************************\n");
 
-    /* переделал меню: теперь отдельно точка, таблица и график для Y и V */
     do
     {
         printf("\n=== Курсовой проект. Вариант 8 ===\n");
+        printf("Y(x) = e^x + 5 + cos(0.001x)\n");
+        printf("V(x) = 2cos^3(x^2) + sin^2(x^3) - 0.08*phi(x)\n");
+        printf("phi(x) = x^3 + 0.2 при x < 1, иначе 2x\n");
         printf("1 - Y(x) в точке      2 - V(x) в точке\n");
         printf("3 - таблица Y(x)      4 - таблица V(x)\n");
         printf("5 - график Y(x)       6 - график V(x)\n");
@@ -65,7 +80,8 @@ int main(void)
         printf("0 - выход\n");
         printf("Ваш выбор: ");
 
-        if (scanf("%d", &choice) != 1)
+        rc = scanf("%d", &choice);
+        if (rc != 1)
             return 1;
 
         switch (choice)
@@ -75,13 +91,14 @@ int main(void)
             f = (choice == 1) ? func_y : func_v;
             fname = (choice == 1) ? "Y(x)" : "V(x)";
             printf("x = ");
-            if (scanf("%lf", &x) != 1)
+            rc = scanf("%lf", &x);
+            if (rc != 1)
                 return 1;
-            y = calc(f, x, &reason);
-            if (isnan(y))
-                printf("%s: нет значения (%s)\n", fname, reason);
+            res = calc(f, x);
+            if (!res.ok)
+                printf("%s: нет значения (%s)\n", fname, res.reason);
             else
-                printf("%s = %.6g\n", fname, y);
+                printf("%s = %.6g\n", fname, res.value);
             break;
 
         case 3:
@@ -91,58 +108,81 @@ int main(void)
             f = (choice == 3 || choice == 5) ? func_y : func_v;
             fname = (choice == 3 || choice == 5) ? "Y(x)" : "V(x)";
 
-            /* добавил типы промежутков: отрезок, интервал и оба полуинтервала */
             printf("Тип промежутка: 1 - [a;b], 2 - (a;b), 3 - (a;b], 4 - [a;b)\n");
             printf("Ваш выбор: ");
-            if (scanf("%d", &type) != 1 || type < 1 || type > 4)
+            rc = scanf("%d", &type);
+            if (rc != 1 || type < 1 || type > 4)
             {
                 printf("Ошибка: тип промежутка от 1 до 4\n");
                 break;
             }
 
             printf("a, b, dx: ");
-            if (scanf("%lf %lf %lf", &a, &b, &dx) != 3)
+            rc = scanf("%lf %lf %lf", &a, &b, &dx);
+            if (rc != 3)
                 return 1;
 
             if (!isfinite(a) || !isfinite(b) || !isfinite(dx) ||
-                a > b || dx <= 0 || (b - a) / dx >= MAX_POINTS)
+                a > b || dx <= 0)
             {
-                printf("Ошибка: a > b, dx <= 0, не число или больше %d точек\n", MAX_POINTS);
+                printf("Ошибка: a > b, dx <= 0 или не число\n");
+                break;
+            }
+            if ((b - a) / dx > INT_MAX - 1)
+            {
+                printf("Ошибка: слишком много точек\n");
                 break;
             }
 
-            n = form_x(a, b, dx, type, xs);
+            n = 0;
+            xs = form_x(a, b, dx, type, &n);
+            if (xs == NULL)
+            {
+                printf("Недостаточно памяти\n");
+                break;
+            }
             if (n == 0)
             {
                 printf("Промежуток пуст\n");
+                free(xs);
                 break;
             }
 
-            /* переделал вывод: таблица и график теперь в main, без print_table и print_graph */
             if (choice == 3 || choice == 4)
             {
                 printf("\nТаблица %s\n", fname);
-                printf("%10s %15s\n", "x", fname);
+                printf("%15s %15s\n", "x", fname);
                 for (i = 0; i < n; i++)
                 {
-                    y = calc(f, xs[i], &reason);
-                    if (isnan(y))
-                        printf("%10.4f %15s  %s\n", xs[i], "---", reason);
+                    res = calc(f, xs[i]);
+                    if (!res.ok)
+                        printf("%15.12g %15s  %s\n", xs[i], "---", res.reason);
                     else
-                        printf("%10.4f %15.6g\n", xs[i], y);
+                        printf("%15.12g %15.6g\n", xs[i], res.value);
                 }
             }
             else
             {
-                /* для графика сначала ищу границы значений */
+                ys = (double *)malloc((size_t)n * sizeof(double));
+                good = (int *)malloc((size_t)n * sizeof(int));
+                if (ys == NULL || good == NULL)
+                {
+                    free(ys);
+                    free(good);
+                    free(xs);
+                    printf("Недостаточно памяти\n");
+                    break;
+                }
+
                 ymin = 0;
                 ymax = 0;
                 found = 0;
                 for (i = 0; i < n; i++)
                 {
-                    ys[i] = calc(f, xs[i], &reason);
-                    if (isnan(ys[i]))
-                        continue;
+                    res = calc(f, xs[i]);
+                    ys[i] = res.value;
+                    good[i] = res.ok;
+                    if (!res.ok) continue;
                     if (!found || ys[i] < ymin) ymin = ys[i];
                     if (!found || ys[i] > ymax) ymax = ys[i];
                     found = 1;
@@ -151,6 +191,9 @@ int main(void)
                 if (!found)
                 {
                     printf("Нет значений на промежутке\n");
+                    free(ys);
+                    free(good);
+                    free(xs);
                     break;
                 }
                 if (ymin > 0) ymin = 0;
@@ -165,9 +208,8 @@ int main(void)
                 for (i = 0; i < n; i++)
                 {
                     y = ys[i];
-
                     point_col = -1;
-                    if (!isnan(y))
+                    if (good[i])
                     {
                         if (ymax > ymin)
                             point_col = (int)((y - ymin) / (ymax - ymin) * (GRAPH_WIDTH - 1) + 0.5);
@@ -175,7 +217,7 @@ int main(void)
                             point_col = GRAPH_WIDTH / 2;
                     }
 
-                    printf("%10.4f :", xs[i]);
+                    printf("%15.12g :", xs[i]);
                     for (col = 0; col < GRAPH_WIDTH; col++)
                     {
                         if (col == point_col)
@@ -185,15 +227,19 @@ int main(void)
                     }
                     printf("\n");
                 }
+                free(ys);
+                free(good);
             }
+            free(xs);
             break;
 
         case 7:
         case 8:
         case 9:
-            /* добавил ПЗ2: набор x, 10 точек и случайные значения */
+            xs = NULL;
             printf("Функция: 1 - Y(x), 2 - V(x): ");
-            if (scanf("%d", &fn) != 1 || fn < 1 || fn > 2)
+            rc = scanf("%d", &fn);
+            if (rc != 1 || fn < 1 || fn > 2)
             {
                 printf("Ошибка: функция 1 или 2\n");
                 break;
@@ -204,20 +250,18 @@ int main(void)
             if (choice == 7)
             {
                 printf("Сколько значений x? ");
-                if (scanf("%d", &n) != 1 || n < 1 || n > MAX_POINTS)
+                rc = scanf("%d", &n);
+                if (rc != 1 || n < 1)
                 {
-                    printf("Ошибка: от 1 до %d значений\n", MAX_POINTS);
+                    printf("Ошибка: n должно быть больше 0\n");
                     break;
                 }
-                printf("Введите значения x: ");
-                for (i = 0; i < n; i++)
-                    if (scanf("%lf", &xs[i]) != 1)
-                        return 1;
             }
             else if (choice == 8)
             {
                 printf("xmin, dx: ");
-                if (scanf("%lf %lf", &a, &dx) != 2)
+                rc = scanf("%lf %lf", &a, &dx);
+                if (rc != 2)
                     return 1;
                 if (dx <= 0)
                 {
@@ -225,59 +269,97 @@ int main(void)
                     break;
                 }
                 n = 10;
-                for (i = 0; i < n; i++)
-                    xs[i] = a + i * dx;
             }
             else
             {
                 printf("N, xmin, xmax: ");
-                if (scanf("%d %lf %lf", &n, &a, &b) != 3)
+                rc = scanf("%d %lf %lf", &n, &a, &b);
+                if (rc != 3)
                     return 1;
-                if (n < 1 || n > MAX_POINTS || a > b)
+                if (n < 1 || a > b)
                 {
-                    printf("Ошибка: N от 1 до %d, xmin <= xmax\n", MAX_POINTS);
+                    printf("Ошибка: N > 0, xmin <= xmax\n");
                     break;
                 }
-                for (i = 0; i < n; i++)
-                    xs[i] = a + (b - a) * rand() / (RAND_MAX + 1.0);
             }
 
-            printf("\n%s\n", fname);
-            printf("%10s %15s\n", "x", fname);
+            xs = (double *)malloc((size_t)n * sizeof(double));
+            if (xs == NULL)
+            {
+                printf("Недостаточно памяти\n");
+                break;
+            }
+
+            if (choice == 7)
+            {
+                printf("Введите значения x: ");
+                for (i = 0; i < n; i++)
+                {
+                    rc = scanf("%lf", &xs[i]);
+                    if (rc != 1)
+                    {
+                        free(xs);
+                        return 1;
+                    }
+                }
+            }
+            else
+            {
+                for (i = 0; i < n; i++)
+                    xs[i] = (choice == 8) ? a + i * dx
+                        : a + (b - a) * rand() / (RAND_MAX + 1.0);
+            }
+
+            printf("\nТаблица %s\n", fname);
+            printf("%15s %15s\n", "x", fname);
             for (i = 0; i < n; i++)
             {
-                y = calc(f, xs[i], &reason);
-                if (isnan(y))
-                    printf("%10.4f %15s  %s\n", xs[i], "---", reason);
+                res = calc(f, xs[i]);
+                if (!res.ok)
+                    printf("%15.12g %15s  %s\n", xs[i], "---", res.reason);
                 else
-                    printf("%10.4f %15.6g\n", xs[i], y);
+                    printf("%15.12g %15.6g\n", xs[i], res.value);
             }
+            free(xs);
             break;
 
         case 10:
-            /* добавил ПЗ3: сортирую массив по близости к целым */
             printf("Сколько чисел? ");
-            if (scanf("%d", &n) != 1 || n < 1 || n > MAX_POINTS)
+            rc = scanf("%d", &n);
+            if (rc != 1 || n < 1)
             {
-                printf("Ошибка: от 1 до %d чисел\n", MAX_POINTS);
+                printf("Ошибка: n должно быть больше 0\n");
+                break;
+            }
+            xs = (double *)malloc((size_t)n * sizeof(double));
+            if (xs == NULL)
+            {
+                printf("Недостаточно памяти\n");
                 break;
             }
             printf("Введите числа: ");
             for (i = 0; i < n; i++)
-                if (scanf("%lf", &xs[i]) != 1)
+            {
+                rc = scanf("%lf", &xs[i]);
+                if (rc != 1)
+                {
+                    free(xs);
                     return 1;
+                }
+            }
 
             printf("\nДо сортировки:\n");
             for (i = 0; i < n; i++)
-                printf("%10.4f", xs[i]);
+                printf("%15.12g", xs[i]);
             printf("\n");
 
             sort_by_int(xs, n);
 
             printf("\nПосле сортировки:\n");
             for (i = 0; i < n; i++)
-                printf("%10.4f", xs[i]);
+                printf("%15.12g", xs[i]);
             printf("\n");
+            free(xs);
             break;
 
         case 0:
@@ -291,24 +373,6 @@ int main(void)
 
     printf("Работа программы завершена.\n");
     return 0;
-}
-
-/* вывожу приветствие в рамке */
-void name(void)
-{
-    puts("************************************************************");
-    puts("*                                                          *");
-    puts("*                     КУРСОВОЙ ПРОЕКТ                      *");
-    puts("*                                                          *");
-    puts("*   тема: Основы программирования и алгоритмизации         *");
-    puts("*   Y(x) = e^x + 5 + cos(0.001x)                           *");
-    puts("*   V(x) = 2cos^3(x^2) + sin^2(x^3) - 0.08*phi(x)          *");
-    puts("*   phi(x) = x^3 + 0.2 при x < 1, иначе 2x                 *");
-    puts("*                                                          *");
-    puts("*   Вариант 8                                              *");
-    puts("*   Выполнил: Еркимбеков Д.А., группа бИД-261              *");
-    puts("*                                                          *");
-    puts("************************************************************");
 }
 
 /* phi(x): x^3 + 0.2 при x < 1, иначе 2x */
@@ -335,62 +399,64 @@ double func_v(double x)
 }
 
 /* проверяю f(x), возвращаю причину отказа или NULL */
-/* переделал: вместо is_valid с флагом теперь строка с причиной */
 const char *check_x(TFun f, double x)
 {
     if (!isfinite(x))
         return "x не является числом";
     if (f == func_y && x > MAX_X_Y)
         return "x > 700: e^x не помещается в double";
-    if (f == func_v && fabs(x) > MAX_X_V)
-        return "|x| > 1000: sin и cos теряют точность";
     return NULL;
 }
 
-/* считаю f(x) через указатель, при отказе возвращаю NAN */
-/* переделал: раньше был func_value с выбором по номеру функции */
-double calc(TFun f, double x, const char **reason)
+/* считаю f(x) через указатель; при отказе ok = 0 */
+TResult calc(TFun f, double x)
 {
-    double y;
+    TResult r = {0, 0, NULL};
 
-    *reason = check_x(f, x);
-    if (*reason != NULL)
-        return NAN;
-
-    y = f(x);
-    if (!isfinite(y))
+    r.reason = check_x(f, x);
+    if (r.reason != NULL)
+        return r;
+    r.value = f(x);
+    if (!isfinite(r.value))
     {
-        *reason = "результат не помещается в double";
-        return NAN;
+        r.reason = "результат не помещается в double";
+        return r;
     }
-    return y;
+    r.ok = 1;
+    return r;
 }
 
 /* проверяю, входит ли x в промежуток типа type */
 int in_interval(double x, double a, double b, int type)
 {
-    double eps = EPS * (fabs(a) + fabs(b) + 1);
+    double scale = fmax(1.0, fmax(fabs(x), fmax(fabs(a), fabs(b))));
+    double eps = 64.0 * DBL_EPSILON * scale;
     int left = (type == 1 || type == 4) ? (x >= a - eps) : (x > a + eps);
     int right = (type == 1 || type == 3) ? (x <= b + eps) : (x < b - eps);
 
     return left && right;
 }
 
-/* заполняю xs точками промежутка, возвращаю количество */
-int form_x(double a, double b, double dx, int type, double *xs)
+/* заполняю динамический массив xs точками промежутка */
+double *form_x(double a, double b, double dx, int type, int *n)
 {
-    int i, n = 0, steps = (int)((b - a) / dx + EPS) + 1;
+    int i, count = 0, steps = (int)((b - a) / dx + STEP_EPS) + 1;
+    double *xs;
 
+    xs = (double *)malloc((size_t)steps * sizeof(double));
+    if (xs == NULL)
+        return NULL;
     for (i = 0; i < steps; i++)
     {
         double x = a + i * dx;
         if (in_interval(x, a, b, type))
-            xs[n++] = x;
+            xs[count++] = x;
     }
-    return n;
+    *n = count;
+    return xs;
 }
 
-/* sort_by_int: вход a, n; сортирую по возрастанию близости к целым */
+/* sort_by_int: сортирую массив по возрастанию близости к целым */
 void sort_by_int(double *a, int n)
 {
     int i, j;
