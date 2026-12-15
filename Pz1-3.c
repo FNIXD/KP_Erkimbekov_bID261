@@ -16,25 +16,24 @@
 #include <stdlib.h>
 #include <time.h>
 #include <limits.h>
-#include <float.h>
 #include <windows.h>
 
 #define MAX_X_Y     700.0    /* при x > 709 e^x не помещается в double */
 #define GRAPH_WIDTH 60       /* ширина графика в символах */
-#define STEP_EPS    1e-9     /* поправка при подсчёте числа шагов */
+#define EPS         1e-9     /* допуск для сравнения границ и ветви phi */
 
 typedef double (*TFun)(double); /* указатель на функцию double f(double) */
-typedef struct { double value; int ok; const char *reason; } TResult;
 
 /* прототипы */
 double phi(double x);
 double func_y(double x);
 double func_v(double x);
-const char *check_x(TFun f, double x);
-TResult calc(TFun f, double x);
+double calc(TFun f, double x);
 int in_interval(double x, double a, double b, int type);
 double *form_x(double a, double b, double dx, int type, int *n);
 void sort_by_int(double *a, int n);
+
+char *errtext; /* причина отказа последнего вызова calc */
 
 int main(void)
 {
@@ -42,9 +41,8 @@ int main(void)
     double a = 0, b = 0, dx = 0, x, y, ymin, ymax;
     double *xs = NULL, *ys;
     int *good;
-    const char *fname;
+    char *fname;
     TFun f;
-    TResult res;
 
     SetConsoleOutputCP(CP_UTF8);
     setlocale(LC_CTYPE, ".UTF8");
@@ -94,11 +92,11 @@ int main(void)
             rc = scanf("%lf", &x);
             if (rc != 1)
                 return 1;
-            res = calc(f, x);
-            if (!res.ok)
-                printf("%s: нет значения (%s)\n", fname, res.reason);
+            y = calc(f, x);
+            if (errtext != NULL)
+                printf("%s: нет значения (%s)\n", fname, errtext);
             else
-                printf("%s = %.6g\n", fname, res.value);
+                printf("%s = %.6g\n", fname, y);
             break;
 
         case 3:
@@ -154,11 +152,11 @@ int main(void)
                 printf("%15s %15s\n", "x", fname);
                 for (i = 0; i < n; i++)
                 {
-                    res = calc(f, xs[i]);
-                    if (!res.ok)
-                        printf("%15.12g %15s  %s\n", xs[i], "---", res.reason);
+                    y = calc(f, xs[i]);
+                    if (errtext != NULL)
+                        printf("%15.12g %15s  %s\n", xs[i], "---", errtext);
                     else
-                        printf("%15.12g %15.6g\n", xs[i], res.value);
+                        printf("%15.12g %15.6g\n", xs[i], y);
                 }
             }
             else
@@ -179,12 +177,12 @@ int main(void)
                 found = 0;
                 for (i = 0; i < n; i++)
                 {
-                    res = calc(f, xs[i]);
-                    ys[i] = res.value;
-                    good[i] = res.ok;
-                    if (!res.ok) continue;
-                    if (!found || ys[i] < ymin) ymin = ys[i];
-                    if (!found || ys[i] > ymax) ymax = ys[i];
+                    y = calc(f, xs[i]);
+                    ys[i] = y;
+                    good[i] = (errtext == NULL);
+                    if (errtext != NULL) continue;
+                    if (!found || y < ymin) ymin = y;
+                    if (!found || y > ymax) ymax = y;
                     found = 1;
                 }
 
@@ -314,11 +312,11 @@ int main(void)
             printf("%15s %15s\n", "x", fname);
             for (i = 0; i < n; i++)
             {
-                res = calc(f, xs[i]);
-                if (!res.ok)
-                    printf("%15.12g %15s  %s\n", xs[i], "---", res.reason);
+                y = calc(f, xs[i]);
+                if (errtext != NULL)
+                    printf("%15.12g %15s  %s\n", xs[i], "---", errtext);
                 else
-                    printf("%15.12g %15.6g\n", xs[i], res.value);
+                    printf("%15.12g %15.6g\n", xs[i], y);
             }
             free(xs);
             break;
@@ -378,7 +376,7 @@ int main(void)
 /* phi(x): x^3 + 0.2 при x < 1, иначе 2x */
 double phi(double x)
 {
-    if (x < 1)
+    if (x < 1.0 - EPS)
         return x * x * x + 0.2;
     return x + x;
 }
@@ -398,41 +396,36 @@ double func_v(double x)
     return 2 * c * c * c + s * s - 0.08 * phi(x);
 }
 
-/* проверяю f(x), возвращаю причину отказа или NULL */
-const char *check_x(TFun f, double x)
+/* считаю f(x) через указатель; причину отказа кладу в errtext */
+double calc(TFun f, double x)
 {
+    double y;
+
+    errtext = NULL;
     if (!isfinite(x))
-        return "x не является числом";
-    if (f == func_y && x > MAX_X_Y)
-        return "x > 700: e^x не помещается в double";
-    return NULL;
-}
-
-/* считаю f(x) через указатель; при отказе ok = 0 */
-TResult calc(TFun f, double x)
-{
-    TResult r = {0, 0, NULL};
-
-    r.reason = check_x(f, x);
-    if (r.reason != NULL)
-        return r;
-    r.value = f(x);
-    if (!isfinite(r.value))
     {
-        r.reason = "результат не помещается в double";
-        return r;
+        errtext = "x не является числом";
+        return 0;
     }
-    r.ok = 1;
-    return r;
+    if (f == func_y && x > MAX_X_Y)
+    {
+        errtext = "x > 700: e^x не помещается в double";
+        return 0;
+    }
+    y = f(x);
+    if (!isfinite(y))
+    {
+        errtext = "результат не помещается в double";
+        return 0;
+    }
+    return y;
 }
 
 /* проверяю, входит ли x в промежуток типа type */
 int in_interval(double x, double a, double b, int type)
 {
-    double scale = fmax(1.0, fmax(fabs(x), fmax(fabs(a), fabs(b))));
-    double eps = 64.0 * DBL_EPSILON * scale;
-    int left = (type == 1 || type == 4) ? (x >= a - eps) : (x > a + eps);
-    int right = (type == 1 || type == 3) ? (x <= b + eps) : (x < b - eps);
+    int left = (type == 1 || type == 4) ? (x >= a - EPS) : (x > a + EPS);
+    int right = (type == 1 || type == 3) ? (x <= b + EPS) : (x < b - EPS);
 
     return left && right;
 }
@@ -440,7 +433,7 @@ int in_interval(double x, double a, double b, int type)
 /* заполняю динамический массив xs точками промежутка */
 double *form_x(double a, double b, double dx, int type, int *n)
 {
-    int i, count = 0, steps = (int)((b - a) / dx + STEP_EPS) + 1;
+    int i, count = 0, steps = (int)((b - a) / dx + 0.5) + 1;
     double *xs;
 
     xs = (double *)malloc((size_t)steps * sizeof(double));
